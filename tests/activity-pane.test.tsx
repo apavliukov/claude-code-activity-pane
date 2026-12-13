@@ -43,12 +43,16 @@ test('commandText keeps every line and marks a cut', () => {
   expect(commandText('x'.repeat(2100))).toMatch(/\n\[cut: 100 more chars\]$/)
 })
 
-test('launcher fills the editor command or falls back to the system opener', () => {
+test('launcher fills the editor command, falls back to the system opener, never runs a launcher file', () => {
   expect(launcher('phpstorm --line {line} {file}', 'linux', '/a b.php', 3)).toEqual(['phpstorm', '--line', '3', '/a b.php'])
   expect(launcher('code -g {file}:{line}', 'linux', '/a.ts', 7)).toEqual(['code', '-g', '/a.ts:7'])
   expect(launcher('subl', 'linux', '/a.ts', 7)).toEqual(['subl', '/a.ts'])
   expect(launcher('', 'macos', '/a.ts', 1)).toEqual(['open', '/a.ts'])
   expect(launcher(' ', 'linux', '/a.ts', 1)).toEqual(['xdg-open', '/a.ts'])
+  expect(launcher('', 'windows', 'C:\\a&calc.txt', 1)).toEqual(['explorer.exe', 'C:\\a&calc.txt'])
+  expect(launcher('', 'linux', '/repo/run.desktop', 1)).toEqual(['xdg-open', '/repo'])
+  expect(launcher('', 'macos', '/x.command', 1)).toEqual(['open', '/'])
+  expect(launcher('code', 'linux', '-rf', 1)).toBeUndefined()
 })
 
 for (const surface of ['terminal', 'desktop'] as const) {

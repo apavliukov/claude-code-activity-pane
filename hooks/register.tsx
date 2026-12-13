@@ -213,13 +213,25 @@ const open = async ($: EngineInterface) => {
   return placed.isPlaced
 }
 
+// Files the system opener would run rather than show: for these it is given the folder that holds them.
+const LAUNCHERS = /\.(app|appimage|bat|cmd|com|command|cpl|desktop|exe|jar|js|jse|lnk|msi|pif|ps1|reg|scf|scpt|scr|sh|tool|url|vbe|vbs|workflow|wsf)$/i
+
+const isAbsolute = (file: string) => file.startsWith('/') || /^[A-Za-z]:[\\/]/.test(file)
+
 // The person's editor command, its {file} and {line} filled in (the file appended when it names neither);
-// left empty, the system's default app for the file.
-export const launcher = (editor: string, platform: string | undefined, file: string, line: number): string[] => {
+// left empty, the system's default app. No shell runs either: each piece is one argument.
+// Undefined for a path that is not absolute, so nothing can read it as an option.
+export const launcher = (editor: string, platform: string | undefined, file: string, line: number): string[] | undefined => {
+  if (!isAbsolute(file)) {
+    return undefined
+  }
+
   const parts = editor.trim().split(/\s+/).filter(part => part !== '')
 
   if (parts.length === 0) {
-    return platform === 'macos' ? ['open', file] : platform === 'windows' ? ['cmd', '/c', 'start', '', file] : ['xdg-open', file]
+    const target = LAUNCHERS.test(file) ? file.replace(/[\\/][^\\/]*$/, '') || '/' : file
+
+    return platform === 'macos' ? ['open', target] : platform === 'windows' ? ['explorer.exe', target] : ['xdg-open', target]
   }
 
   const argv = parts.map(part => part.replaceAll('{file}', file).replaceAll('{line}', String(line)))
@@ -229,9 +241,12 @@ export const launcher = (editor: string, platform: string | undefined, file: str
 
 const openFile = async ($: EngineInterface, editor: string, entry: Entry) => {
   const { platform } = await $.session.info()
-  const ran = await $.process.run(launcher(editor, platform, entry.abs, entry.line), { timeoutMs: 15000 }).catch(() => undefined)
+  const argv = launcher(editor, platform, entry.abs, entry.line)
+  const ran = argv && (await $.process.run(argv, { timeoutMs: 15000 }).catch(() => undefined))
+  // explorer.exe answers 1 even when it opened the file
+  const isOpened = ran !== undefined && (ran.exitCode === 0 || argv?.[0] === 'explorer.exe')
 
-  if (ran?.exitCode !== 0) {
+  if (!isOpened) {
     $.ui.toast(`Could not open ${entry.path}`)
   }
 }
