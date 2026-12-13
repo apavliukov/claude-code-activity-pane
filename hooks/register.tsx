@@ -213,25 +213,44 @@ const open = async ($: EngineInterface) => {
   return placed.isPlaced
 }
 
-// Files the system opener would run rather than show: for these it is given the folder that holds them.
-const LAUNCHERS = /\.(app|appimage|bat|cmd|com|command|cpl|desktop|exe|jar|js|jse|lnk|msi|pif|ps1|reg|scf|scpt|scr|sh|tool|url|vbe|vbs|workflow|wsf)$/i
+// Files the system opener shows rather than runs: text, source and documents. Any other file is not handed
+// to it; its folder is opened instead. An allowlist, since no list of what runs can be complete.
+const VIEWABLE =
+  /\.(c|cc|conf|cpp|cs|css|csv|dart|env|go|h|hpp|htm|html|ini|java|jpeg|jpg|json|kt|less|lock|log|lua|md|mdx|pdf|php|png|rb|rs|sass|scss|sql|svg|swift|toml|ts|tsx|txt|vue|webp|xml|yaml|yml)$/i
 
-const isAbsolute = (file: string) => file.startsWith('/') || /^[A-Za-z]:[\\/]/.test(file)
+// What the system opener is given, or undefined where the path is not plainly a local absolute one.
+// Windows: a drive path only (no UNC, no device paths), no comma or quote that explorer.exe would parse,
+// and the file is only revealed in its folder, never opened, since Windows runs more types than any list holds.
+export const opener = (platform: string | undefined, file: string): string[] | undefined => {
+  if (platform === 'windows') {
+    return /^[A-Za-z]:\\[^,"]*$/.test(file) && !file.includes('\\\\') ? ['explorer.exe', `/select,${file}`] : undefined
+  }
 
-// The person's editor command, its {file} and {line} filled in (the file appended when it names neither);
-// left empty, the system's default app. No shell runs either: each piece is one argument.
-// Undefined for a path that is not absolute, so nothing can read it as an option.
-export const launcher = (editor: string, platform: string | undefined, file: string, line: number): string[] | undefined => {
-  if (!isAbsolute(file)) {
+  if (!file.startsWith('/') || file.startsWith('//') || file.endsWith('/')) {
     return undefined
   }
 
+  if (VIEWABLE.test(file)) {
+    return platform === 'macos' ? ['open', file] : ['xdg-open', file]
+  }
+
+  return platform === 'macos' ? ['open', '-R', file] : ['xdg-open', file.replace(/\/[^/]*$/, '') || '/']
+}
+
+const isAbsolute = (file: string) => (file.startsWith('/') && !file.startsWith('//')) || /^[A-Za-z]:\\/.test(file)
+
+// The person's editor command, its {file} and {line} filled in (the file appended when it names neither);
+// left empty, the system opener above. No shell runs either: each piece is one argument.
+// Undefined for a path that is not absolute, so nothing can read it as an option.
+export const launcher = (editor: string, platform: string | undefined, file: string, line: number): string[] | undefined => {
   const parts = editor.trim().split(/\s+/).filter(part => part !== '')
 
   if (parts.length === 0) {
-    const target = LAUNCHERS.test(file) ? file.replace(/[\\/][^\\/]*$/, '') || '/' : file
+    return opener(platform, file)
+  }
 
-    return platform === 'macos' ? ['open', target] : platform === 'windows' ? ['explorer.exe', target] : ['xdg-open', target]
+  if (!isAbsolute(file)) {
+    return undefined
   }
 
   const argv = parts.map(part => part.replaceAll('{file}', file).replaceAll('{line}', String(line)))

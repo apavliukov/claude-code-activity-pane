@@ -43,16 +43,25 @@ test('commandText keeps every line and marks a cut', () => {
   expect(commandText('x'.repeat(2100))).toMatch(/\n\[cut: 100 more chars\]$/)
 })
 
-test('launcher fills the editor command, falls back to the system opener, never runs a launcher file', () => {
+test('launcher fills the editor command', () => {
   expect(launcher('phpstorm --line {line} {file}', 'linux', '/a b.php', 3)).toEqual(['phpstorm', '--line', '3', '/a b.php'])
   expect(launcher('code -g {file}:{line}', 'linux', '/a.ts', 7)).toEqual(['code', '-g', '/a.ts:7'])
   expect(launcher('subl', 'linux', '/a.ts', 7)).toEqual(['subl', '/a.ts'])
-  expect(launcher('', 'macos', '/a.ts', 1)).toEqual(['open', '/a.ts'])
-  expect(launcher(' ', 'linux', '/a.ts', 1)).toEqual(['xdg-open', '/a.ts'])
-  expect(launcher('', 'windows', 'C:\\a&calc.txt', 1)).toEqual(['explorer.exe', 'C:\\a&calc.txt'])
-  expect(launcher('', 'linux', '/repo/run.desktop', 1)).toEqual(['xdg-open', '/repo'])
-  expect(launcher('', 'macos', '/x.command', 1)).toEqual(['open', '/'])
   expect(launcher('code', 'linux', '-rf', 1)).toBeUndefined()
+  expect(launcher('code', 'windows', '\\\\host\\share\\a.ts', 1)).toBeUndefined()
+})
+
+test('the system opener only opens viewable files and never runs one', () => {
+  expect(launcher('', 'linux', '/repo/a.php', 1)).toEqual(['xdg-open', '/repo/a.php'])
+  expect(launcher(' ', 'macos', '/repo/a.md', 1)).toEqual(['open', '/repo/a.md'])
+  expect(launcher('', 'linux', '/repo/run.desktop', 1)).toEqual(['xdg-open', '/repo'])
+  expect(launcher('', 'linux', '/repo/tool.pyw', 1)).toEqual(['xdg-open', '/repo'])
+  expect(launcher('', 'macos', '/x.command', 1)).toEqual(['open', '-R', '/x.command'])
+  expect(launcher('', 'linux', '//host/a.md', 1)).toBeUndefined()
+  expect(launcher('', 'windows', 'C:\\repo\\a.txt', 1)).toEqual(['explorer.exe', '/select,C:\\repo\\a.txt'])
+  expect(launcher('', 'windows', 'C:\\a,b.txt', 1)).toBeUndefined()
+  expect(launcher('', 'windows', '\\\\host\\share\\a.txt', 1)).toBeUndefined()
+  expect(launcher('', 'windows', '/repo/a.txt', 1)).toBeUndefined()
 })
 
 for (const surface of ['terminal', 'desktop'] as const) {

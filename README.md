@@ -42,7 +42,7 @@ The pane docks beside the transcript in fullscreen mode (`/config` → fullscree
 | Sublime Text | `subl {file}:{line}` |
 | Zed | `zed {file}:{line}` |
 
-Empty (the default) opens the file in the system's default app: `xdg-open` on Linux, `open` on macOS, `explorer.exe` on Windows. Files the system would run instead of show (`.desktop`, `.command`, `.app`, `.exe`, `.sh`, ...) open their folder instead. No command goes through a shell.
+Empty (the default) uses the system's default app (`xdg-open` on Linux, `open` on macOS) for text, source, image and PDF files only; any other file, which the system might run instead of show, opens its folder (on macOS it is revealed in Finder). On Windows the file is only revealed in Explorer; set an editor command to open it. No command goes through a shell.
 
 ## Limits
 
