@@ -237,60 +237,162 @@ const open = async ($: EngineInterface) => {
 }
 
 // Files the system opener shows rather than runs: text, source and documents. Any other file is not handed
-// to it; its folder is opened instead. An allowlist, since no list of what runs can be complete.
+// to it; it is revealed in its folder instead. An allowlist, since no list of what runs can be complete.
 const VIEWABLE =
   /\.(c|cc|conf|cpp|cs|css|csv|dart|env|go|h|hpp|htm|html|ini|java|jpeg|jpg|json|kt|less|lock|log|lua|md|mdx|pdf|php|png|rb|rs|sass|scss|sql|svg|swift|toml|ts|tsx|txt|vue|webp|xml|yaml|yml)$/i
 
-// What the system opener is given, or undefined where the path is not plainly a local absolute one.
-// Windows: a drive path only (no UNC, no device paths), no comma or quote that explorer.exe would parse,
-// and the file is only revealed in its folder, never opened, since Windows runs more types than any list holds.
-export const opener = (platform: string | undefined, file: string): string[] | undefined => {
+// Editors a bare name in the Editor command stands for, with the flags that open a file at a line.
+const JETBRAINS = ['phpstorm', 'idea', 'webstorm', 'pycharm', 'goland', 'rubymine', 'clion', 'rider', 'datagrip', 'rustrover']
+const EDITORS: Readonly<Record<string, readonly string[]>> = {
+  code: ['code', '-g', '{file}:{line}'],
+  cursor: ['cursor', '-g', '{file}:{line}'],
+  zed: ['zed', '{file}:{line}'],
+  subl: ['subl', '{file}:{line}'],
+  ...Object.fromEntries(JETBRAINS.map(name => [name, [name, '--line', '{line}', '{file}']])),
+}
+
+// What the environment says about the terminal the session runs in, read once per click.
+export type Hints = {
+  termProgram?: string
+  terminalEmulator?: string
+  vscodeAskpass?: string
+  cursorTrace?: string
+  // what launched the terminal's app: the desktop entry or startup id on Linux, the bundle id on macOS
+  launchedBy?: string
+}
+
+// The editor whose built-in terminal the session runs in, as the names above, most likely first.
+export const detect = (hints: Hints): string[] => {
+  if (hints.termProgram === 'vscode') {
+    const isCursor = hints.cursorTrace !== undefined || /cursor/i.test(hints.vscodeAskpass ?? '')
+
+    return isCursor ? ['cursor', 'code'] : ['code', 'cursor']
+  }
+
+  if (hints.terminalEmulator?.startsWith('JetBrains') === true) {
+    const launchedBy = (hints.launchedBy ?? '').toLowerCase()
+    const product = JETBRAINS.find(name => launchedBy.includes(name)) ?? (/intellij/.test(launchedBy) ? 'idea' : undefined)
+
+    return product === undefined ? [] : [product]
+  }
+
+  return []
+}
+
+const isPosixPath = (file: string) => file.startsWith('/') && !file.startsWith('//') && !file.endsWith('/')
+// Windows: a drive path only (no UNC, no device paths), no comma or quote that explorer.exe would parse
+const isWindowsPath = (file: string) => /^[A-Za-z]:\\[^,"]*$/.test(file) && !file.includes('\\\\')
+const folderOf = (file: string) => file.replace(/\/[^/]*$/, '') || '/'
+const fileUri = (file: string) => `file://${file.split('/').map(encodeURIComponent).join('/')}`
+
+// Shows the file in its folder, selected where the file manager can: Finder, Explorer, or on Linux any
+// file manager that answers the freedesktop FileManager1 call (Nautilus, Dolphin, Nemo...), else the folder.
+const reveal = (platform: string | undefined, file: string): string[][] => {
+  if (platform === 'macos') {
+    return [['open', '-R', file]]
+  }
+
   if (platform === 'windows') {
-    return /^[A-Za-z]:\\[^,"]*$/.test(file) && !file.includes('\\\\') ? ['explorer.exe', `/select,${file}`] : undefined
+    return [['explorer.exe', `/select,${file}`]]
   }
 
-  if (!file.startsWith('/') || file.startsWith('//') || file.endsWith('/')) {
-    return undefined
+  return [
+    [
+      'dbus-send',
+      '--session',
+      '--print-reply',
+      '--dest=org.freedesktop.FileManager1',
+      '--type=method_call',
+      '/org/freedesktop/FileManager1',
+      'org.freedesktop.FileManager1.ShowItems',
+      // the URI percent-encodes commas, which dbus-send would split an array on
+      `array:string:${fileUri(file)}`,
+      'string:',
+    ],
+    ['xdg-open', folderOf(file)],
+  ]
+}
+
+// Outside an editor: the system's default app for a viewable file, else the file revealed in its folder.
+// Windows only ever reveals, since it runs more types than any list holds.
+const system = (platform: string | undefined, file: string, fallback: string): string[][] => {
+  if (platform === 'windows' ? !isWindowsPath(file) : !isPosixPath(file)) {
+    return []
   }
 
-  if (VIEWABLE.test(file)) {
-    return platform === 'macos' ? ['open', file] : ['xdg-open', file]
+  if (fallback === 'reveal' || platform === 'windows' || !VIEWABLE.test(file)) {
+    return reveal(platform, file)
   }
 
-  return platform === 'macos' ? ['open', '-R', file] : ['xdg-open', file.replace(/\/[^/]*$/, '') || '/']
+  return [platform === 'macos' ? ['open', file] : ['xdg-open', file]]
 }
 
 const isAbsolute = (file: string) => (file.startsWith('/') && !file.startsWith('//')) || /^[A-Za-z]:\\/.test(file)
 
-// The person's editor command, its {file} and {line} filled in (the file appended when it names neither);
-// left empty, the system opener above. No shell runs either: each piece is one argument.
-// Undefined for a path that is not absolute, so nothing can read it as an option.
-export const launcher = (editor: string, platform: string | undefined, file: string, line: number): string[] | undefined => {
-  const parts = editor.trim().split(/\s+/).filter(part => part !== '')
+const fill = (template: readonly string[], file: string, line: number) =>
+  template.map(part => part.replaceAll('{file}', file).replaceAll('{line}', String(line)))
 
-  if (parts.length === 0) {
-    return opener(platform, file)
-  }
-
+// The commands to try, in order, until one succeeds; none for a path that is not plainly absolute, so
+// nothing can read it as an option. No shell runs any of them: each piece is one argument.
+// The Editor command: a bare editor name, or a command with {file} and {line} (the file appended when it
+// names neither). Empty: the editor whose terminal this is, then the system's way (fallback).
+export const attempts = (
+  editor: string,
+  fallback: string,
+  hints: Hints,
+  platform: string | undefined,
+  file: string,
+  line: number,
+): string[][] => {
   if (!isAbsolute(file)) {
-    return undefined
+    return []
   }
 
-  const argv = parts.map(part => part.replaceAll('{file}', file).replaceAll('{line}', String(line)))
+  const parts = editor.trim().split(/\s+/).filter(part => part !== '')
+  const named = parts.length === 1 ? EDITORS[parts[0]!.toLowerCase()] : undefined
 
-  return editor.includes('{file}') ? argv : [...argv, file]
+  if (named !== undefined) {
+    return [fill(named, file, line)]
+  }
+
+  if (parts.length > 0) {
+    return [editor.includes('{file}') ? fill(parts, file, line) : [...fill(parts, file, line), file]]
+  }
+
+  return [...detect(hints).map(name => fill(EDITORS[name]!, file, line)), ...system(platform, file, fallback)]
 }
 
-const openFile = async ($: EngineInterface, editor: string, entry: Entry) => {
-  const { platform } = await $.session.info()
-  const argv = launcher(editor, platform, entry.abs, entry.line)
-  const ran = argv && (await $.process.run(argv, { timeoutMs: 15000 }).catch(() => undefined))
-  // explorer.exe answers 1 even when it opened the file
-  const isOpened = ran !== undefined && (ran.exitCode === 0 || argv?.[0] === 'explorer.exe')
+// Each variable named outright, so the variables the mod reads can be listed.
+const readHints = async ($: EngineInterface): Promise<Hints> => {
+  const first = (...values: (string | undefined)[]) => values.find(value => value !== undefined && value !== '')
 
-  if (!isOpened) {
-    $.ui.toast(`Could not open ${entry.path}`)
+  return {
+    termProgram: await $.env.get('TERM_PROGRAM'),
+    terminalEmulator: await $.env.get('TERMINAL_EMULATOR'),
+    vscodeAskpass: await $.env.get('VSCODE_GIT_ASKPASS_NODE'),
+    cursorTrace: first(await $.env.get('CURSOR_TRACE_ID')),
+    launchedBy: first(
+      await $.env.get('GIO_LAUNCHED_DESKTOP_FILE'),
+      await $.env.get('DESKTOP_STARTUP_ID'),
+      await $.env.get('XDG_ACTIVATION_TOKEN'),
+      await $.env.get('__CFBundleIdentifier'),
+    ),
   }
+}
+
+const openFile = async ($: EngineInterface, editor: string, fallback: string, entry: Entry) => {
+  const { platform } = await $.session.info()
+
+  for (const argv of attempts(editor, fallback, await readHints($), platform, entry.abs, entry.line)) {
+    const ran = await $.process.run(argv, { timeoutMs: 15000 }).catch(() => undefined)
+
+    // explorer.exe answers 1 even when it did what it was asked
+    if (ran !== undefined && (ran.exitCode === 0 || argv[0] === 'explorer.exe')) {
+      return
+    }
+  }
+
+  $.ui.toast(`Could not open ${entry.path}`)
 }
 
 const escape = (text: string) => text.replace(/[\\`*_[\]<>()]/g, '\\$&')
@@ -298,6 +400,7 @@ const escape = (text: string) => text.replace(/[\\`*_[\]<>()]/g, '\\$&')
 export const register: Register = (on, options) => {
   const editor = typeof options.editor === 'string' ? options.editor : ''
   const openOnStart = options.openOnStart !== false
+  const fallback = options.outsideEditor === 'reveal' ? 'reveal' : 'open'
   let polling: Timer | undefined
 
   // the width the pane last drew at: a measurement for the scroll limit, not state a drawing reads
@@ -498,7 +601,7 @@ export const register: Register = (on, options) => {
                   <Markdown
                     key={`open-${entry.id}`}
                     text={`**[${escape(entry.path)}](file://${encodeURI(entry.abs)})** +${entry.added} -${entry.removed}${entry.note ? ` · ${entry.note}` : ''} · ${entry.at}`}
-                    onLinkPress={() => openFile($, editor, entry)}
+                    onLinkPress={() => openFile($, editor, fallback, entry)}
                   />
                 )}
                 {entry.diff !== '' && !isCompact && <Code source={entry.diff} format="diff" path={entry.path} />}

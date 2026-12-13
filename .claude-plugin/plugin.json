@@ -1,6 +1,6 @@
 {
   "name": "activity-pane",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Keeps the transcript to the conversation: file diffs and shell commands move to a side pane",
   "author": {
     "name": "apavliukov",
@@ -20,7 +20,7 @@
     "editor": {
       "type": "string",
       "title": "Editor command",
-      "description": "Opens a file from the pane. {file} and {line} are filled in, e.g. 'phpstorm --line {line} {file}' or 'code -g {file}:{line}'. Empty: the system's default app.",
+      "description": "Opens a file clicked in the pane. Empty: the editor whose terminal Claude Code runs in (VS Code, Cursor, JetBrains IDEs), else the 'Outside an editor' choice. Or an editor name (code, cursor, zed, subl, phpstorm, idea, webstorm, pycharm, goland, rubymine, clion, rider, datagrip, rustrover), or a command with {file} and {line}.",
       "default": ""
     },
     "openOnStart": {
@@ -28,6 +28,16 @@
       "title": "Open on start",
       "description": "Open the pane by itself when a session starts and on the first file change. Off: open it with /activity (a pane you open yourself shows at any width).",
       "default": true
+    },
+    "outsideEditor": {
+      "type": "string",
+      "title": "Outside an editor",
+      "description": "What a click does when no editor is set or found: open the file in the system's default app, or reveal it in its folder.",
+      "options": [
+        "open",
+        "reveal"
+      ],
+      "default": "open"
     }
   }
 }

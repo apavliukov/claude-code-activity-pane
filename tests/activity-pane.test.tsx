@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { commandText, launcher, removed, split, toDiff } from '../hooks/register'
+import { attempts, commandText, detect, removed, split, toDiff } from '../hooks/register'
 
 const HUNK = { oldStart: 3, oldLines: 2, newStart: 3, newLines: 2, lines: [' keep', '-old', '+new'] }
 const PANE = {
@@ -43,25 +43,49 @@ test('commandText keeps every line and marks a cut', () => {
   expect(commandText('x'.repeat(2100))).toMatch(/\n\[cut: 100 more chars\]$/)
 })
 
-test('launcher fills the editor command', () => {
-  expect(launcher('phpstorm --line {line} {file}', 'linux', '/a b.php', 3)).toEqual(['phpstorm', '--line', '3', '/a b.php'])
-  expect(launcher('code -g {file}:{line}', 'linux', '/a.ts', 7)).toEqual(['code', '-g', '/a.ts:7'])
-  expect(launcher('subl', 'linux', '/a.ts', 7)).toEqual(['subl', '/a.ts'])
-  expect(launcher('code', 'linux', '-rf', 1)).toBeUndefined()
-  expect(launcher('code', 'windows', '\\\\host\\share\\a.ts', 1)).toBeUndefined()
+const NONE = {}
+const PLAIN = (editor: string, platform: string, file: string, fallback = 'open') => attempts(editor, fallback, NONE, platform, file, 7)
+
+test('an editor command is filled in, a bare editor name gets its flags', () => {
+  expect(PLAIN('phpstorm --line {line} {file}', 'linux', '/a b.php')).toEqual([['phpstorm', '--line', '7', '/a b.php']])
+  expect(PLAIN('my-editor --wait', 'linux', '/a.ts')).toEqual([['my-editor', '--wait', '/a.ts']])
+  expect(PLAIN('code', 'linux', '/a.ts')).toEqual([['code', '-g', '/a.ts:7']])
+  expect(PLAIN('Cursor', 'macos', '/a.ts')).toEqual([['cursor', '-g', '/a.ts:7']])
+  expect(PLAIN('subl', 'linux', '/a.ts')).toEqual([['subl', '/a.ts:7']])
+  expect(PLAIN('webstorm', 'linux', '/a.ts')).toEqual([['webstorm', '--line', '7', '/a.ts']])
+  expect(PLAIN('code', 'linux', '-rf')).toEqual([])
+  expect(PLAIN('code', 'windows', '\\\\host\\share\\a.ts')).toEqual([])
 })
 
-test('the system opener only opens viewable files and never runs one', () => {
-  expect(launcher('', 'linux', '/repo/a.php', 1)).toEqual(['xdg-open', '/repo/a.php'])
-  expect(launcher(' ', 'macos', '/repo/a.md', 1)).toEqual(['open', '/repo/a.md'])
-  expect(launcher('', 'linux', '/repo/run.desktop', 1)).toEqual(['xdg-open', '/repo'])
-  expect(launcher('', 'linux', '/repo/tool.pyw', 1)).toEqual(['xdg-open', '/repo'])
-  expect(launcher('', 'macos', '/x.command', 1)).toEqual(['open', '-R', '/x.command'])
-  expect(launcher('', 'linux', '//host/a.md', 1)).toBeUndefined()
-  expect(launcher('', 'windows', 'C:\\repo\\a.txt', 1)).toEqual(['explorer.exe', '/select,C:\\repo\\a.txt'])
-  expect(launcher('', 'windows', 'C:\\a,b.txt', 1)).toBeUndefined()
-  expect(launcher('', 'windows', '\\\\host\\share\\a.txt', 1)).toBeUndefined()
-  expect(launcher('', 'windows', '/repo/a.txt', 1)).toBeUndefined()
+test('the editor whose terminal this is is found from the environment', () => {
+  expect(detect({ termProgram: 'vscode' })).toEqual(['code', 'cursor'])
+  expect(detect({ termProgram: 'vscode', cursorTrace: 'x' })).toEqual(['cursor', 'code'])
+  expect(detect({ termProgram: 'vscode', vscodeAskpass: '/opt/Cursor/resources/app/node' })).toEqual(['cursor', 'code'])
+  expect(detect({ terminalEmulator: 'JetBrains-JediTerm', launchedBy: 'gnome-shell/PhpStorm 2026.3.1/42' })).toEqual(['phpstorm'])
+  expect(detect({ terminalEmulator: 'JetBrains-JediTerm', launchedBy: 'com.jetbrains.intellij' })).toEqual(['idea'])
+  expect(detect({ terminalEmulator: 'JetBrains-JediTerm' })).toEqual([])
+  expect(detect({ termProgram: 'ghostty', launchedBy: 'jetbrains-phpstorm.desktop' })).toEqual([])
+
+  const inCode = attempts('', 'open', { termProgram: 'vscode' }, 'linux', '/repo/a.ts', 3)
+  expect(inCode).toEqual([['code', '-g', '/repo/a.ts:3'], ['cursor', '-g', '/repo/a.ts:3'], ['xdg-open', '/repo/a.ts']])
+})
+
+test('outside an editor the system opens viewable files or reveals them, and never runs one', () => {
+  expect(PLAIN('', 'linux', '/repo/a.php')).toEqual([['xdg-open', '/repo/a.php']])
+  expect(PLAIN(' ', 'macos', '/repo/a.md')).toEqual([['open', '/repo/a.md']])
+  expect(PLAIN('', 'macos', '/repo/a.md', 'reveal')).toEqual([['open', '-R', '/repo/a.md']])
+  expect(PLAIN('', 'macos', '/x.command')).toEqual([['open', '-R', '/x.command']])
+
+  const revealed = PLAIN('', 'linux', '/repo/a,b c.desktop')
+  expect(revealed[0]).toContain('array:string:file:///repo/a%2Cb%20c.desktop')
+  expect(revealed[1]).toEqual(['xdg-open', '/repo'])
+  expect(PLAIN('', 'linux', '/repo/tool.pyw', 'open')[1]).toEqual(['xdg-open', '/repo'])
+
+  expect(PLAIN('', 'linux', '//host/a.md')).toEqual([])
+  expect(PLAIN('', 'windows', 'C:\\repo\\a.txt')).toEqual([['explorer.exe', '/select,C:\\repo\\a.txt']])
+  expect(PLAIN('', 'windows', 'C:\\a,b.txt')).toEqual([])
+  expect(PLAIN('', 'windows', '\\\\host\\share\\a.txt')).toEqual([])
+  expect(PLAIN('', 'windows', '/repo/a.txt')).toEqual([])
 })
 
 const placed = (id: string, isPlaced: boolean) => ({ id, title: 'Activity', isShown: isPlaced, isFocused: false, isPlaced }) as never
@@ -73,6 +97,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     on('session.cwd', () => ({ value: '/repo' }))
     on('clock.now', () => ({ value: 1790000000000 }))
     on('session.info', () => ({ value: { platform: 'linux' } as never }))
+    on('env.get', () => ({ value: undefined }))
     on('ui.open', () => ({ value: { isPlaced: true } }))
     on('ui.panes', () => ({ value: [placed('activity', true)] }))
     on('fs.exists', () => ({ value: false }))

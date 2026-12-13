@@ -44,16 +44,22 @@ In `/config` → `activity-pane`:
 
 **Open on start** (on by default): open the pane when a session starts and on the first file change. Turn it off to open the pane only with `/activity`, which also avoids the 144-column wait.
 
-**Editor command**: the command that opens a file when you click its path. `{file}` and `{line}` are filled in (the file is appended if the command has no `{file}`):
+**Editor command**: what opens a file when you click its path.
 
-| Editor | Command |
-| --- | --- |
-| PhpStorm / IntelliJ | `phpstorm --line {line} {file}` |
-| VS Code | `code -g {file}:{line}` |
-| Sublime Text | `subl {file}:{line}` |
-| Zed | `zed {file}:{line}` |
+- **Empty** (the default): the editor whose built-in terminal Claude Code runs in. Found from the environment: VS Code and Cursor (`TERM_PROGRAM=vscode`), JetBrains IDEs (`TERMINAL_EMULATOR=JetBrains-JediTerm`, the IDE told apart by what launched it). The file opens at the changed line. If no editor is found, or its command line launcher is missing, **Outside an editor** applies.
+- **An editor name**: `code`, `cursor`, `zed`, `subl`, `phpstorm`, `idea`, `webstorm`, `pycharm`, `goland`, `rubymine`, `clion`, `rider`, `datagrip`, `rustrover`. The mod adds the flags that open the file at the line.
+- **A command**: `{file}` and `{line}` are filled in, e.g. `emacsclient -n +{line} {file}`; the file is appended if the command has no `{file}`.
 
-Empty (the default) uses the system's default app (`xdg-open` on Linux, `open` on macOS) for text, source, image and PDF files only; any other file, which the system might run instead of show, opens its folder (on macOS it is revealed in Finder). On Windows the file is only revealed in Explorer; set an editor command to open it. No command goes through a shell.
+The editor's command line launcher must be on `PATH` (VS Code: *Shell Command: Install 'code' command*; JetBrains: Toolbox → *Shell scripts*).
+
+Tested: PhpStorm on Linux. VS Code and Cursor detection follows their documented environment but has not been tried yet; reports are welcome.
+
+**Outside an editor** (`open` by default): what a click does in a plain terminal.
+
+- `open`: the system's default app (`xdg-open` on Linux, `open` on macOS) for text, source, image and PDF files. Any other file, which the system might run instead of show, is revealed instead.
+- `reveal`: the file's folder, with the file selected: Finder on macOS, Explorer on Windows, on Linux any file manager that supports the freedesktop `FileManager1` interface (Nautilus, Dolphin, Nemo, ...), else just the folder.
+
+On Windows a file is only ever revealed. No command goes through a shell.
 
 ## Limits
 
@@ -63,8 +69,8 @@ Empty (the default) uses the system's default app (`xdg-open` on Linux, `open` o
 
 ## What it runs
 
-- **Reads** what Claude Code reports about its own Edit, Write and Bash calls (paths, diffs, commands, output), the session's working directory, and, after an `rm`, whether the named files still exist.
-- **Runs** a program only when you click a file path in the pane: your **Editor command**, or the system opener (`xdg-open` / `open` / `explorer.exe /select,`). The command is run directly, never through a shell, with the path as one argument. Nothing runs on its own.
+- **Reads** what Claude Code reports about its own Edit, Write and Bash calls (paths, diffs, commands, output), the session's working directory, and, after an `rm`, whether the named files still exist. To find your editor it reads these environment variables: `TERM_PROGRAM`, `TERMINAL_EMULATOR`, `VSCODE_GIT_ASKPASS_NODE`, `CURSOR_TRACE_ID`, `GIO_LAUNCHED_DESKTOP_FILE`, `DESKTOP_STARTUP_ID`, `XDG_ACTIVATION_TOKEN`, `__CFBundleIdentifier`.
+- **Runs** a program only when you click a file path in the pane: your editor's launcher, or the system's (`xdg-open`, `open`, `explorer.exe /select,`, or the `FileManager1` D-Bus call via `dbus-send`). The command is run directly, never through a shell, with the path as one argument. Nothing runs on its own.
 - **Writes** nothing to disk: the entries live in the session's memory and are gone when it ends.
 - **Network**: none.
 
