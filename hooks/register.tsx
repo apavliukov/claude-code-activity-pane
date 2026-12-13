@@ -261,19 +261,28 @@ export type Hints = {
   launchedBy?: string
 }
 
-// The editor whose built-in terminal the session runs in, as the names above, most likely first.
-export const detect = (hints: Hints): string[] => {
+// The editor whose built-in terminal the session runs in: its name above and the launchers to try, the one
+// on PATH first, then (VS Code, Cursor) the one shipped beside the running app, found from its git helper's
+// path, as an AppImage keeps it off PATH. Never the other editor: Cursor's terminal must not open VS Code.
+export const detect = (hints: Hints): { name: string; launchers: string[] }[] => {
   if (hints.termProgram === 'vscode') {
-    const isCursor = hints.cursorTrace !== undefined || /cursor/i.test(hints.vscodeAskpass ?? '')
+    const name = hints.cursorTrace !== undefined || /cursor/i.test(hints.vscodeAskpass ?? '') ? 'cursor' : 'code'
+    const app = hints.vscodeAskpass ?? ''
+    // `/usr/share/code/code` ships `/usr/share/code/bin/code`; only a plain absolute path of that shape is used
+    const beside = /^\/[^\0]*\/[^/]+$/.test(app) && !app.includes('/../') ? `${app.replace(/\/[^/]+$/, '')}/bin/${name}` : undefined
 
-    return isCursor ? ['cursor', 'code'] : ['code', 'cursor']
+    return [{ name, launchers: beside === undefined ? [name] : [name, beside] }]
+  }
+
+  if (hints.termProgram === 'zed') {
+    return [{ name: 'zed', launchers: ['zed'] }]
   }
 
   if (hints.terminalEmulator?.startsWith('JetBrains') === true) {
     const launchedBy = (hints.launchedBy ?? '').toLowerCase()
     const product = JETBRAINS.find(name => launchedBy.includes(name)) ?? (/intellij/.test(launchedBy) ? 'idea' : undefined)
 
-    return product === undefined ? [] : [product]
+    return product === undefined ? [] : [{ name: product, launchers: [product] }]
   }
 
   return []
@@ -362,7 +371,11 @@ export const attempts = (
     return [editor.includes('{file}') ? fill(parts, file, line) : [...fill(parts, file, line), file]]
   }
 
-  return [...detect(hints).map(name => fill(EDITORS[name]!, file, line)), ...system(platform, file, fallback)]
+  const found = detect(hints).flatMap(({ name, launchers }) =>
+    launchers.map(launcher => fill([launcher, ...EDITORS[name]!.slice(1)], file, line)),
+  )
+
+  return [...found, ...system(platform, file, fallback)]
 }
 
 // Each variable named outright, so the variables the mod reads can be listed.
@@ -397,8 +410,6 @@ const openFile = async ($: EngineInterface, editor: string, fallback: string, en
 
   $.ui.toast(`Could not open ${entry.path}`)
 }
-
-const escape = (text: string) => text.replace(/[\\`*_[\]<>()]/g, '\\$&')
 
 export const register: Register = (on, options) => {
   const editor = typeof options.editor === 'string' ? options.editor : ''
@@ -571,7 +582,7 @@ export const register: Register = (on, options) => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Code, Markdown, Text } = $.ui.resolve(e)
+    const { Box, Button, Code, Text } = $.ui.resolve(e)
     const list = await read($, entries)
     const runs = await read($, commands)
     const at = await read($, offsets)
@@ -601,11 +612,20 @@ export const register: Register = (on, options) => {
                     <Text bold>{entry.path}</Text> <Text color="red">{entry.note}</Text> · {entry.at}
                   </Text>
                 ) : (
-                  <Markdown
+                  // a pressable header, not a hyperlink: terminals without OSC 8 (Zed's) draw a link as plain text
+                  <Button
                     key={`open-${entry.id}`}
-                    text={`**[${escape(entry.path)}](file://${encodeURI(entry.abs)})** +${entry.added} -${entry.removed}${entry.note ? ` · ${entry.note}` : ''} · ${entry.at}`}
-                    onLinkPress={() => openFile($, editor, fallback, entry)}
-                  />
+                    plain
+                    label={entry.path}
+                    onPress={() => openFile($, editor, fallback, entry)}
+                  >
+                    <Text bold color="blue">
+                      {entry.path}
+                    </Text>
+                    <Text>
+                      {` +${entry.added} -${entry.removed}${entry.note ? ` · ${entry.note}` : ''} · ${entry.at}`}
+                    </Text>
+                  </Button>
                 )}
                 {entry.diff !== '' && !isCompact && <Code source={entry.diff} format="diff" path={entry.path} />}
               </Box>

@@ -46,13 +46,13 @@ In `/config` → `activity-pane`:
 
 **Editor command**: what opens a file when you click its path.
 
-- **Empty** (the default): the editor whose built-in terminal Claude Code runs in. Found from the environment: VS Code and Cursor (`TERM_PROGRAM=vscode`), JetBrains IDEs (`TERMINAL_EMULATOR=JetBrains-JediTerm`, the IDE told apart by what launched it). The file opens at the changed line. If no editor is found, or its command line launcher is missing, **Outside an editor** applies.
+- **Empty** (the default): the editor whose built-in terminal Claude Code runs in. Found from the environment: VS Code and Cursor (`TERM_PROGRAM=vscode`), Zed (`TERM_PROGRAM=zed`), JetBrains IDEs (`TERMINAL_EMULATOR=JetBrains-JediTerm`, the IDE told apart by what launched it). The file opens at the changed line. VS Code and Cursor are also found through the launcher shipped beside the running app, so an AppImage install works without a `PATH` entry. A terminal of one editor never opens another. If no editor is found, or its launcher fails, **Outside an editor** applies.
 - **An editor name**: `code`, `cursor`, `zed`, `subl`, `phpstorm`, `idea`, `webstorm`, `pycharm`, `goland`, `rubymine`, `clion`, `rider`, `datagrip`, `rustrover`. The mod adds the flags that open the file at the line.
 - **A command**: `{file}` and `{line}` are filled in, e.g. `emacsclient -n +{line} {file}`; the file is appended if the command has no `{file}`.
 
 The editor's command line launcher must be on `PATH` (VS Code: *Shell Command: Install 'code' command*; JetBrains: Toolbox → *Shell scripts*).
 
-Tested: PhpStorm on Linux. VS Code and Cursor detection follows their documented environment but has not been tried yet; reports are welcome.
+Tested on Linux: PhpStorm (detection and opening); VS Code, Zed and Cursor (AppImage): their terminals' environment checked. Reports from macOS and Windows are welcome.
 
 **Outside an editor** (`open` by default): what a click does in a plain terminal.
 

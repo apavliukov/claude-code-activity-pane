@@ -62,16 +62,27 @@ test('an editor command is filled in, a bare editor name gets its flags', () => 
 })
 
 test('the editor whose terminal this is is found from the environment', () => {
-  expect(detect({ termProgram: 'vscode' })).toEqual(['code', 'cursor'])
-  expect(detect({ termProgram: 'vscode', cursorTrace: 'x' })).toEqual(['cursor', 'code'])
-  expect(detect({ termProgram: 'vscode', vscodeAskpass: '/opt/Cursor/resources/app/node' })).toEqual(['cursor', 'code'])
-  expect(detect({ terminalEmulator: 'JetBrains-JediTerm', launchedBy: 'gnome-shell/PhpStorm 2026.3.1/42' })).toEqual(['phpstorm'])
-  expect(detect({ terminalEmulator: 'JetBrains-JediTerm', launchedBy: 'com.jetbrains.intellij' })).toEqual(['idea'])
-  expect(detect({ terminalEmulator: 'JetBrains-JediTerm' })).toEqual([])
-  expect(detect({ termProgram: 'ghostty', launchedBy: 'jetbrains-phpstorm.desktop' })).toEqual([])
+  const names = (hints: Parameters<typeof detect>[0]) => detect(hints).map(found => found.launchers)
 
-  const inCode = attempts('', 'open', { termProgram: 'vscode' }, 'linux', '/repo/a.ts', 3)
-  expect(inCode).toEqual([['code', '-g', '/repo/a.ts:3'], ['cursor', '-g', '/repo/a.ts:3'], ['xdg-open', '/repo/a.ts']])
+  expect(names({ termProgram: 'vscode' })).toEqual([['code']])
+  expect(names({ termProgram: 'vscode', vscodeAskpass: '/usr/share/code/code' })).toEqual([['code', '/usr/share/code/bin/code']])
+  expect(names({ termProgram: 'vscode', cursorTrace: 'x' })).toEqual([['cursor']])
+  expect(names({ termProgram: 'vscode', cursorTrace: 'x', vscodeAskpass: '/tmp/.mount_CursorAB/usr/share/cursor/cursor' })).toEqual([
+    ['cursor', '/tmp/.mount_CursorAB/usr/share/cursor/bin/cursor'],
+  ])
+  expect(names({ termProgram: 'vscode', vscodeAskpass: '/a/../b/code' })).toEqual([['code']])
+  expect(names({ termProgram: 'zed' })).toEqual([['zed']])
+  expect(names({ terminalEmulator: 'JetBrains-JediTerm', launchedBy: 'gnome-shell/PhpStorm 2026.3.1/42' })).toEqual([['phpstorm']])
+  expect(names({ terminalEmulator: 'JetBrains-JediTerm', launchedBy: 'com.jetbrains.intellij' })).toEqual([['idea']])
+  expect(names({ terminalEmulator: 'JetBrains-JediTerm' })).toEqual([])
+  expect(names({ termProgram: 'ghostty', launchedBy: 'jetbrains-phpstorm.desktop' })).toEqual([])
+
+  expect(attempts('', 'open', { termProgram: 'vscode', vscodeAskpass: '/usr/share/code/code' }, 'linux', '/repo/a.ts', 3)).toEqual([
+    ['code', '-g', '/repo/a.ts:3'],
+    ['/usr/share/code/bin/code', '-g', '/repo/a.ts:3'],
+    ['xdg-open', '/repo/a.ts'],
+  ])
+  expect(attempts('', 'open', { termProgram: 'zed' }, 'linux', '/repo/a.ts', 3)[0]).toEqual(['zed', '/repo/a.ts:3'])
 })
 
 test('outside an editor the system opens viewable files or reveals them, and never runs one', () => {
@@ -136,22 +147,21 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ plugin: 'activity-pane', surface, component: 'Pane', requestId: 'activity', props: PANE })
 
     expect((await ui.find({ type: 'Code' }))?.props.source).toBe('@@ -3,2 +3,2 @@\n keep\n-old\n+new')
-    expect((await ui.find({ type: 'Markdown' }))?.props.text).toMatch(
-      /^\*\*\[app\/Models\/User\.php\]\(file:\/\/\/repo\/app\/Models\/User\.php\)\*\* \+1 -1 · \d\d\.\d\d \d\d:\d\d:\d\d$/,
-    )
+    const header = await ui.find({ type: 'Button', text: /app\/Models\/User\.php/ })
+    expect(header).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^ \+1 -1 · \d\d\.\d\d \d\d:\d\d:\d\d$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /npm test/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /echo hidden-second-line/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: 'two' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^old\.php deleted · / })).toBeDefined()
 
-    const key = (await ui.find({ type: 'Markdown' }))?.key ?? ''
-    await ui.press({ key, link: { href: 'file:///repo/app/Models/User.php' } })
+    await ui.press({ key: header?.key ?? '' })
     expect(ran).toEqual([['phpstorm', '--line', '3', '/repo/app/Models/User.php']])
 
     // above the prompt there is no room for diffs: one header row per file
     await ui.redraw({ ...PANE, placement: 'inline', scroll: { offset: 0, bodyRows: 8 } })
     expect(await ui.find({ type: 'Code' })).toBeUndefined()
-    expect((await ui.find({ type: 'Markdown' }))?.props.text).toMatch(/User\.php\]/)
+    expect(await ui.find({ type: 'Button', text: /app\/Models\/User\.php/ })).toBeDefined()
 
     const row = { tool_use_id: 't1', input: {}, isRunning: false, isInterrupted: false }
     const hidden = async (tool: string, isErrored: boolean) => {

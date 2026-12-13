@@ -1,6 +1,6 @@
 {
   "name": "activity-pane",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Keeps the transcript to the conversation: file diffs and shell commands move to a side pane",
   "author": {
     "name": "apavliukov",
@@ -20,7 +20,7 @@
     "editor": {
       "type": "string",
       "title": "Editor command",
-      "description": "Opens a file clicked in the pane. Empty: the editor whose terminal Claude Code runs in (VS Code, Cursor, JetBrains IDEs), else the 'Outside an editor' choice. Or an editor name (code, cursor, zed, subl, phpstorm, idea, webstorm, pycharm, goland, rubymine, clion, rider, datagrip, rustrover), or a command with {file} and {line}.",
+      "description": "Opens a file clicked in the pane. Empty: the editor whose terminal Claude Code runs in (VS Code, Cursor, Zed, JetBrains IDEs), else the 'Outside an editor' choice. Or an editor name (code, cursor, zed, subl, phpstorm, idea, webstorm, pycharm, goland, rubymine, clion, rider, datagrip, rustrover), or a command with {file} and {line}.",
       "default": ""
     },
     "openOnStart": {
