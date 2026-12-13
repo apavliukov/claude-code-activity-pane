@@ -119,6 +119,11 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.press({ key, link: { href: 'file:///repo/app/Models/User.php' } })
     expect(ran).toEqual([['phpstorm', '--line', '3', '/repo/app/Models/User.php']])
 
+    // above the prompt there is no room for diffs: one header row per file
+    await ui.redraw({ ...PANE, placement: 'inline', scroll: { offset: 0, bodyRows: 8 } })
+    expect(await ui.find({ type: 'Code' })).toBeUndefined()
+    expect((await ui.find({ type: 'Markdown' }))?.props.text).toMatch(/User\.php\]/)
+
     const row = { tool_use_id: 't1', input: {}, isRunning: false, isInterrupted: false }
     const hidden = async (tool: string, isErrored: boolean) => {
       const drawn = await $.ui.mount({ plugin: 'activity-pane', surface, component: 'ToolUse', props: { ...row, tool, isErrored } })

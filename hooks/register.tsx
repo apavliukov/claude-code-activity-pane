@@ -127,10 +127,15 @@ export const commandText = (command: string): string => {
   return text.length <= MAX_COMMAND_CHARS ? text : `${text.slice(0, MAX_COMMAND_CHARS)}\n[cut: ${text.length - MAX_COMMAND_CHARS} more chars]`
 }
 
-// How many rows the diffs draw: a header and a gap per entry, each diff line wrapped at the pane's width.
+// How many rows the diffs draw: a header and a gap per entry, each diff line wrapped at the pane's width;
+// compact, one header row per entry.
 // ponytail: an estimate (7 cells of gutter, hunk headers not drawn); measure if a window drifts
-const diffRows = (list: readonly Entry[], columns: number) =>
-  list.reduce(
+const diffRows = (list: readonly Entry[], columns: number, isCompact = false) => {
+  if (isCompact) {
+    return list.length
+  }
+
+  return list.reduce(
     (sum, one) =>
       sum +
       2 +
@@ -140,6 +145,7 @@ const diffRows = (list: readonly Entry[], columns: number) =>
         .reduce((rows, line) => rows + Math.max(1, Math.ceil((line.length + 7) / columns)), 0),
     0,
   )
+}
 
 // The files an `rm` in the command names, resolved against the session's folder and any `cd` before it.
 // ponytail: plain arguments only (no globs, variables or subshells); each is checked to be gone before it is listed
@@ -296,6 +302,8 @@ export const register: Register = (on, options) => {
 
   // the width the pane last drew at: a measurement for the scroll limit, not state a drawing reads
   let columns = 60
+  // whether the pane last drew in its compact form (above the prompt, where a diff would not fit)
+  let isCompact = false
 
   on('session.start', async ($, e, next) => {
     await $.command.register({
@@ -446,7 +454,7 @@ export const register: Register = (on, options) => {
     // A window scrolls back only until its first row reaches its top edge.
     const limit = isOverCommands
       ? Math.max(0, commandRows(await read($, commands), columns).length - bottom)
-      : Math.max(0, diffRows(await read($, entries), columns) - top)
+      : Math.max(0, diffRows(await read($, entries), columns, isCompact) - top)
     const move = (rows: number) => Math.min(Math.max(0, rows - e.by), limit)
 
     await update($, offsets, (at: Offsets) =>
@@ -463,10 +471,11 @@ export const register: Register = (on, options) => {
     const at = await read($, offsets)
     const rows = e.props.scroll.bodyRows
     columns = Math.max(20, e.props.bodyColumns)
+    isCompact = e.props.placement === 'inline'
     const { top, bottom } = split(rows)
     const lines = commandRows(runs, columns)
     const end = lines.length - Math.min(at.commands, Math.max(0, lines.length - bottom))
-    const back = Math.min(at.diffs, Math.max(0, diffRows(list, columns) - top))
+    const back = Math.min(at.diffs, Math.max(0, diffRows(list, columns, isCompact) - top))
     const rule = (title: string) => (
       <Text dimColor wrap="truncate-end">
         {'─'.repeat(3)} {title} {'─'.repeat(Math.max(0, e.props.bodyColumns - title.length - 5))}
@@ -480,7 +489,7 @@ export const register: Register = (on, options) => {
           <Box flexDirection="column" flexShrink={0} position="relative" top={back}>
             {list.length === 0 && <Text dimColor>No file changes yet.</Text>}
             {list.map(entry => (
-              <Box key={entry.id} flexDirection="column" flexShrink={0} marginTop={1}>
+              <Box key={entry.id} flexDirection="column" flexShrink={0} marginTop={isCompact ? 0 : 1}>
                 {entry.diff === '' ? (
                   <Text wrap="truncate-end">
                     <Text bold>{entry.path}</Text> <Text color="red">{entry.note}</Text> · {entry.at}
@@ -492,7 +501,7 @@ export const register: Register = (on, options) => {
                     onLinkPress={() => openFile($, editor, entry)}
                   />
                 )}
-                {entry.diff !== '' && <Code source={entry.diff} format="diff" path={entry.path} />}
+                {entry.diff !== '' && !isCompact && <Code source={entry.diff} format="diff" path={entry.path} />}
               </Box>
             ))}
           </Box>
