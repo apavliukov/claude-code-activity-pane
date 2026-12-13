@@ -52,7 +52,7 @@ In `/config` → `activity-pane`:
 
 The editor's command line launcher must be on `PATH` (VS Code: *Shell Command: Install 'code' command*; JetBrains: Toolbox → *Shell scripts*).
 
-Tested on Linux: PhpStorm (detection and opening); VS Code, Zed and Cursor (AppImage): their terminals' environment checked. Reports from macOS and Windows are welcome.
+Tested on Linux: opening from PhpStorm, VS Code and Zed terminals; for Cursor (AppImage) only its terminal's environment was checked. Reports from Cursor, macOS and Windows are welcome.
 
 **Outside an editor** (`open` by default): what a click does in a plain terminal.
 
