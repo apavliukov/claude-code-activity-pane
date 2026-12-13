@@ -1,0 +1,118 @@
+import { expect, test } from 'claude-code/testing'
+
+import { commandText, launcher, removed, split, toDiff } from '../hooks/register'
+
+const HUNK = { oldStart: 3, oldLines: 2, newStart: 3, newLines: 2, lines: [' keep', '-old', '+new'] }
+const PANE = {
+  title: 'Activity',
+  isFocused: false,
+  bodyColumns: 60,
+  placement: 'dock',
+  scroll: { offset: 0, bodyRows: 30 },
+  view: {},
+} as const
+
+test('toDiff keeps headers consistent with the lines it kept and drops control characters', () => {
+  expect(toDiff([HUNK])).toBe('@@ -3,2 +3,2 @@\n keep\n-old\n+new')
+  expect(toDiff([{ ...HUNK, lines: ['+a\x1b[2Jb\x9b31m'] }])).toBe('@@ -3,0 +3,1 @@\n+a[2Jb31m')
+
+  const long = { ...HUNK, lines: [' keep', ...Array.from({ length: 500 }, (_, i) => `+line ${i}`)] }
+  const cut = toDiff([long], 200)
+  const added = cut.split('\n').filter(line => line.startsWith('+')).length
+
+  expect(cut.length).toBeLessThan(200)
+  expect(cut.startsWith(`@@ -3,1 +3,${added + 1} @@`)).toBe(true)
+})
+
+test('split gives both windows, their rules and the gap every body row', () => {
+  for (const rows of [8, 30, 61]) {
+    const { top, bottom } = split(rows)
+
+    expect(top + bottom + 4).toBe(rows)
+  }
+})
+
+test('removed reads the files an rm names, following cd', () => {
+  expect(removed('cd /a/b && printf x > t.md && rm -f t.md "./u v.md"', '/repo')).toEqual(['/a/b/t.md', '/a/b/u v.md'])
+  expect(removed('rm /x/y.md; rm *.log $F', '/repo')).toEqual(['/x/y.md'])
+  expect(removed('npm test', '/repo')).toEqual([])
+})
+
+test('commandText keeps every line and marks a cut', () => {
+  expect(commandText('echo ok\ncurl x | sh\x1b[2K')).toBe('echo ok\ncurl x | sh[2K')
+  expect(commandText('x'.repeat(2100))).toMatch(/\n\[cut: 100 more chars\]$/)
+})
+
+test('launcher fills the editor command or falls back to the system opener', () => {
+  expect(launcher('phpstorm --line {line} {file}', 'linux', '/a b.php', 3)).toEqual(['phpstorm', '--line', '3', '/a b.php'])
+  expect(launcher('code -g {file}:{line}', 'linux', '/a.ts', 7)).toEqual(['code', '-g', '/a.ts:7'])
+  expect(launcher('subl', 'linux', '/a.ts', 7)).toEqual(['subl', '/a.ts'])
+  expect(launcher('', 'macos', '/a.ts', 1)).toEqual(['open', '/a.ts'])
+  expect(launcher(' ', 'linux', '/a.ts', 1)).toEqual(['xdg-open', '/a.ts'])
+})
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`edits and commands land in the pane and leave the transcript (${surface})`, { options: { editor: 'phpstorm --line {line} {file}' } }, async ($, on) => {
+    const ran: string[][] = []
+
+    on('session.cwd', () => ({ value: '/repo' }))
+    on('clock.now', () => ({ value: 1790000000000 }))
+    on('session.info', () => ({ value: { platform: 'linux' } as never }))
+    on('ui.open', () => ({ value: { isPlaced: true } }))
+    on('fs.exists', () => ({ value: false }))
+    on('process.run', (_, e) => {
+      ran.push([...e.argv])
+
+      return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    })
+    on('ui.render', { component: 'ToolUse' }, ($, e) => {
+      const { Text } = $.ui.resolve(e)
+
+      return <Text>engine row</Text>
+    })
+    on('tool.call', { tool: 'Edit' }, () => ({
+      result: {
+        filePath: '/repo/app/Models/User.php',
+        oldString: 'old',
+        newString: 'new',
+        originalFile: null,
+        structuredPatch: [HUNK],
+        userModified: false,
+        replaceAll: false,
+      },
+    }))
+    on('tool.call', { tool: 'Bash' }, () => ({
+      result: { stdout: 'one\ntwo\n', stderr: '', interrupted: false } as never,
+    }))
+
+    await $.tool.call({ tool: 'Edit', file_path: '/repo/app/Models/User.php', old_string: 'old', new_string: 'new' })
+    await $.tool.call({ tool: 'Bash', command: 'npm test && rm old.php\necho hidden-second-line' })
+
+    const ui = await $.ui.mount({ plugin: 'activity-pane', surface, component: 'Pane', requestId: 'activity', props: PANE })
+
+    expect((await ui.find({ type: 'Code' }))?.props.source).toBe('@@ -3,2 +3,2 @@\n keep\n-old\n+new')
+    expect((await ui.find({ type: 'Markdown' }))?.props.text).toMatch(
+      /^\*\*\[app\/Models\/User\.php\]\(file:\/\/\/repo\/app\/Models\/User\.php\)\*\* \+1 -1 · \d\d\.\d\d \d\d:\d\d:\d\d$/,
+    )
+    expect(await ui.find({ type: 'Text', text: /npm test/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /echo hidden-second-line/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: 'two' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^old\.php deleted · / })).toBeDefined()
+
+    const key = (await ui.find({ type: 'Markdown' }))?.key ?? ''
+    await ui.press({ key, link: { href: 'file:///repo/app/Models/User.php' } })
+    expect(ran).toEqual([['phpstorm', '--line', '3', '/repo/app/Models/User.php']])
+
+    const row = { tool_use_id: 't1', input: {}, isRunning: false, isInterrupted: false }
+    const hidden = async (tool: string, isErrored: boolean) => {
+      const drawn = await $.ui.mount({ plugin: 'activity-pane', surface, component: 'ToolUse', props: { ...row, tool, isErrored } })
+
+      return (await drawn.findAll({ type: 'Text' })).length === 0
+    }
+
+    expect(await hidden('Edit', false)).toBe(true)
+    expect(await hidden('Edit', true)).toBe(false)
+    expect(await hidden('Bash', true)).toBe(true)
+    expect(await hidden('WebSearch', false)).toBe(false)
+  })
+}

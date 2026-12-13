@@ -1,0 +1,5 @@
+{
+  "name": "claude-code-activity-pane",
+  "owner": { "name": "apavliukov" },
+  "plugins": [{ "name": "activity-pane", "source": "./" }]
+}
