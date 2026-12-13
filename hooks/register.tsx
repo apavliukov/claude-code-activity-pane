@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, Timer } from 'claude-code'
 
 import type { Command, Entry, Hunk, Offsets } from '../types'
 
@@ -20,6 +20,9 @@ const commands = atom({ plugin: 'activity-pane', key: 'commands' } as const, [])
 // a reload) must not bring tool rows back into the transcript.
 const isClosed = atom({ plugin: 'activity-pane', key: 'isClosed' } as const, false)
 const offsets = atom({ plugin: 'activity-pane', key: 'offsets' } as const, { diffs: 0, commands: 0 })
+// Whether the pane is drawn now. Tool rows leave the transcript only while it is: a pane waiting for a
+// wider terminal must not take them along. The engine raises nothing when a pane loses its seat, so it is polled.
+const isVisible = atom({ plugin: 'activity-pane', key: 'isVisible' } as const, false)
 
 // File content and file names are untrusted: no control character (ESC, C1 CSI) reaches the terminal.
 const clean = (text: string) => text.replace(/[\x00-\x08\x0a-\x1f\x7f-\x9f]/g, '')
@@ -159,10 +162,22 @@ export const removed = (command: string, cwd: string): string[] => {
   return paths
 }
 
-const show = async ($: EngineInterface) => {
-  if (!(await read($, isClosed))) {
+const sync = async ($: EngineInterface) => {
+  const visible =
+    !(await read($, isClosed)) && (await $.ui.panes()).some(pane => pane.id === PANE && pane.isPlaced && pane.isShown)
+
+  if ((await read($, isVisible)) !== visible) {
+    await update($, isVisible, () => visible)
+  }
+}
+
+const show = async ($: EngineInterface, openOnStart: boolean) => {
+  if (openOnStart && !(await read($, isClosed))) {
     // an open id is only retitled: this seats the pane again after a /clear or a reload dropped it
-    void $.ui.open({ id: PANE, title: TITLE }).catch(() => undefined)
+    void $.ui
+      .open({ id: PANE, title: TITLE })
+      .then(() => sync($))
+      .catch(() => undefined)
   }
 }
 
@@ -171,6 +186,7 @@ const record = async (
   id: string,
   path: string,
   hunks: readonly Hunk[] | undefined,
+  openOnStart: boolean,
   note = '',
 ) => {
   // a deletion is listed by name alone: its old content as red lines would be noise
@@ -195,7 +211,7 @@ const record = async (
   await update($, entries, list => [...list, entry].slice(-MAX_ENTRIES))
   // newest at the bottom, like the transcript: a new entry brings its window back to it
   await update($, offsets, at => ({ ...at, diffs: 0 }))
-  await show($)
+  await show($, openOnStart)
 }
 
 const tail = (text: string) =>
@@ -209,6 +225,7 @@ const tail = (text: string) =>
 const open = async ($: EngineInterface) => {
   const placed = await $.ui.open({ id: PANE, title: TITLE })
   await update($, isClosed, () => false)
+  await sync($)
 
   return placed.isPlaced
 }
@@ -274,6 +291,8 @@ const escape = (text: string) => text.replace(/[\\`*_[\]<>()]/g, '\\$&')
 
 export const register: Register = (on, options) => {
   const editor = typeof options.editor === 'string' ? options.editor : ''
+  const openOnStart = options.openOnStart !== false
+  let polling: Timer | undefined
 
   // the width the pane last drew at: a measurement for the scroll limit, not state a drawing reads
   let columns = 60
@@ -283,7 +302,9 @@ export const register: Register = (on, options) => {
       name: 'activity',
       description: 'Toggle the pane that shows file diffs and shell commands beside the transcript',
     })
-    void show($)
+    void show($, openOnStart)
+    polling?.cancel()
+    polling = $.clock.every(1000, () => void sync($).catch(() => undefined))
 
     return next(e)
   })
@@ -295,12 +316,12 @@ export const register: Register = (on, options) => {
       if (panes.some(pane => pane.id === PANE)) {
         await $.ui.close({ id: PANE })
 
-        return { text: 'Diff pane closed; tool rows show inline again.' }
+        return { text: 'Activity pane closed; tool rows show inline again.' }
       }
     }
 
     return {
-      text: (await open($)) ? 'Diff pane opened.' : 'Diff pane is waiting for a wider terminal.',
+      text: (await open($)) ? 'Activity pane opened.' : 'Activity pane is waiting for a wider terminal.',
     }
   })
 
@@ -311,6 +332,8 @@ export const register: Register = (on, options) => {
       await update($, isClosed, () => true)
     }
 
+    await sync($)
+
     return closed
   })
 
@@ -318,7 +341,7 @@ export const register: Register = (on, options) => {
     const ran = await next(e)
 
     if (ran.deny === undefined && ran.isError !== true) {
-      await record($, e.tool_use_id, e.file_path, ran.result.structuredPatch)
+      await record($, e.tool_use_id, e.file_path, ran.result.structuredPatch, openOnStart)
     }
 
     return ran
@@ -328,7 +351,7 @@ export const register: Register = (on, options) => {
     const ran = await next(e)
 
     if (ran.deny === undefined && ran.isError !== true) {
-      await record($, e.tool_use_id, e.file_path, hunksOf(ran.result), ran.result.type === 'create' ? 'created' : '')
+      await record($, e.tool_use_id, e.file_path, hunksOf(ran.result), openOnStart, ran.result.type === 'create' ? 'created' : '')
     }
 
     return ran
@@ -348,7 +371,7 @@ export const register: Register = (on, options) => {
 
     await update($, commands, list => [...list, started].slice(-MAX_COMMANDS))
     await update($, offsets, at => ({ ...at, commands: 0 }))
-    await show($)
+    await show($, openOnStart)
 
     let ran
 
@@ -370,14 +393,14 @@ export const register: Register = (on, options) => {
       const files = ran.result.bashEditDiff?.files ?? []
 
       for (const [index, file] of files.entries()) {
-        await record($, `${id}:${index}`, file.filePath, file.hunks, file.deleted ? 'deleted' : file.created ? 'created' : '')
+        await record($, `${id}:${index}`, file.filePath, file.hunks, openOnStart, file.deleted ? 'deleted' : file.created ? 'created' : '')
       }
 
       for (const [index, path] of removed(e.command, await $.session.cwd()).entries()) {
         const isGone = await $.fs.exists(path).then(found => !found, () => false)
 
         if (isGone && !files.some(file => file.filePath === path)) {
-          await record($, `${id}:rm${index}`, path, [], 'deleted')
+          await record($, `${id}:rm${index}`, path, [], openOnStart, 'deleted')
         }
       }
     }
@@ -390,26 +413,26 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'ToolUse', props: { tool: QUIET } }, async ($, e, next) => {
     const { Box } = $.ui.resolve(e)
 
-    return e.props.isErrored || (await read($, isClosed)) ? next(e) : <Box />
+    return e.props.isErrored || !(await read($, isVisible)) ? next(e) : <Box />
   })
 
   on('ui.render', { component: 'ToolResult', props: { tool: QUIET } }, async ($, e, next) => {
     const { Box } = $.ui.resolve(e)
 
-    return e.props.isErrored || (await read($, isClosed)) ? next(e) : <Box />
+    return e.props.isErrored || !(await read($, isVisible)) ? next(e) : <Box />
   })
 
   on('ui.render', { component: ['ToolUse', 'ToolResult'], props: { tool: 'Bash' } }, async ($, e, next) => {
     const { Box } = $.ui.resolve(e)
 
-    return (await read($, isClosed)) ? next(e) : <Box />
+    return !(await read($, isVisible)) ? next(e) : <Box />
   })
 
   on('ui.render', { component: 'ToolGroup' }, async ($, e, next) => {
     const { Box } = $.ui.resolve(e)
     const hasFailed = e.props.calls.some(call => call.isErrored && call.tool !== 'Bash')
 
-    return hasFailed || (await read($, isClosed)) ? next(e) : <Box />
+    return hasFailed || !(await read($, isVisible)) ? next(e) : <Box />
   })
 
   // The wheel moves the window it is over; the keys, the diffs.

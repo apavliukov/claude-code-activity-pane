@@ -64,6 +64,8 @@ test('the system opener only opens viewable files and never runs one', () => {
   expect(launcher('', 'windows', '/repo/a.txt', 1)).toBeUndefined()
 })
 
+const placed = (id: string, isPlaced: boolean) => ({ id, title: 'Activity', isShown: isPlaced, isFocused: false, isPlaced }) as never
+
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`edits and commands land in the pane and leave the transcript (${surface})`, { options: { editor: 'phpstorm --line {line} {file}' } }, async ($, on) => {
     const ran: string[][] = []
@@ -72,6 +74,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     on('clock.now', () => ({ value: 1790000000000 }))
     on('session.info', () => ({ value: { platform: 'linux' } as never }))
     on('ui.open', () => ({ value: { isPlaced: true } }))
+    on('ui.panes', () => ({ value: [placed('activity', true)] }))
     on('fs.exists', () => ({ value: false }))
     on('process.run', (_, e) => {
       ran.push([...e.argv])
@@ -127,5 +130,49 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await hidden('Edit', true)).toBe(false)
     expect(await hidden('Bash', true)).toBe(true)
     expect(await hidden('WebSearch', false)).toBe(false)
+  })
+
+  test(`tool rows stay in the transcript while the pane waits for a wider terminal (${surface})`, async ($, on) => {
+    on('session.cwd', () => ({ value: '/repo' }))
+    on('clock.now', () => ({ value: 1790000000000 }))
+    on('ui.open', () => ({ value: { isPlaced: false, reason: 'below 144 columns' } }))
+    on('ui.panes', () => ({ value: [placed('activity', false)] }))
+    on('ui.render', { component: 'ToolUse' }, ($, e) => {
+      const { Text } = $.ui.resolve(e)
+
+      return <Text>engine row</Text>
+    })
+    on('tool.call', { tool: 'Edit' }, () => ({
+      result: { filePath: '/repo/a.php', oldString: 'a', newString: 'b', originalFile: null, structuredPatch: [HUNK], userModified: false, replaceAll: false },
+    }))
+
+    await $.tool.call({ tool: 'Edit', file_path: '/repo/a.php', old_string: 'a', new_string: 'b' })
+
+    const row = { tool_use_id: 't1', input: {}, isRunning: false, isInterrupted: false, isErrored: false }
+    const drawn = await $.ui.mount({ plugin: 'activity-pane', surface, component: 'ToolUse', props: { ...row, tool: 'Edit' } })
+
+    expect(await drawn.find({ type: 'Text', text: 'engine row' })).toBeDefined()
+  })
+
+  test(`with openOnStart off nothing opens the pane but /activity (${surface})`, { options: { openOnStart: false } }, async ($, on) => {
+    let opens = 0
+
+    on('session.cwd', () => ({ value: '/repo' }))
+    on('clock.now', () => ({ value: 1790000000000 }))
+    on('ui.open', () => {
+      opens++
+
+      return { value: { isPlaced: true } }
+    })
+    on('ui.panes', () => ({ value: opens > 0 ? [placed('activity', true)] : [] }))
+    on('tool.call', { tool: 'Edit' }, () => ({
+      result: { filePath: '/repo/a.php', oldString: 'a', newString: 'b', originalFile: null, structuredPatch: [HUNK], userModified: false, replaceAll: false },
+    }))
+
+    await $.tool.call({ tool: 'Edit', file_path: '/repo/a.php', old_string: 'a', new_string: 'b' })
+    expect(opens).toBe(0)
+
+    await $.command.run({ command: 'activity' } as never)
+    expect(opens).toBe(1)
   })
 }

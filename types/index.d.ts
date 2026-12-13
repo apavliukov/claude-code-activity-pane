@@ -31,6 +31,6 @@ export type Offsets = { diffs: number; commands: number }
 
 declare module 'claude-code' {
   interface PluginState {
-    'activity-pane': { entries: Entry[]; commands: Command[]; isClosed: boolean; offsets: Offsets }
+    'activity-pane': { entries: Entry[]; commands: Command[]; isClosed: boolean; isVisible: boolean; offsets: Offsets }
   }
 }

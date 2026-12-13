@@ -7,7 +7,7 @@ A Claude Code mod that keeps the transcript to the conversation. File edits and 
 
 The newest entries are at the bottom and the pane follows them. Each region scrolls on its own with the mouse wheel.
 
-The transcript no longer shows rows for Edit, Write, Read, Grep, Glob and Bash. A failed Edit/Write/Read/Grep/Glob call stays in the transcript, so errors are not hidden.
+While the pane is on screen, the transcript no longer shows rows for Edit, Write, Read, Grep, Glob and Bash. A failed Edit/Write/Read/Grep/Glob call stays in the transcript, so errors are not hidden. When the pane is closed or not drawn (the terminal is too narrow), the rows come back.
 
 ## Install
 
@@ -27,13 +27,20 @@ claude plugin install activity-pane --marketplace apavliukov/claude-code-activit
 
 ## Usage
 
-The pane opens by itself when a session starts. `/activity` closes it and brings the tool rows back into the transcript; run it again to reopen the pane.
+The pane opens by itself when a session starts (see **Open on start** below). `/activity` closes it and brings the tool rows back into the transcript; run it again to reopen the pane.
 
-The pane docks beside the transcript in fullscreen mode (`/config` → fullscreen) when the terminal is wide enough: at least 144 columns when it opens on its own, 110 when you open it with `/activity`.
+Where it shows is up to Claude Code, not the mod:
+
+- A pane that opens by itself waits until the terminal is at least 144 columns wide (110 if you have opened it yourself before).
+- A pane you open with `/activity` shows at any width: beside the transcript in fullscreen mode (`/config` → fullscreen) from 110 columns, otherwise above the prompt.
 
 ## Settings
 
-`/config` → `activity-pane` → **Editor command**: the command that opens a file when you click its path. `{file}` and `{line}` are filled in (the file is appended if the command has no `{file}`):
+In `/config` → `activity-pane`:
+
+**Open on start** (on by default): open the pane when a session starts and on the first file change. Turn it off to open the pane only with `/activity`, which also avoids the 144-column wait.
+
+**Editor command**: the command that opens a file when you click its path. `{file}` and `{line}` are filled in (the file is appended if the command has no `{file}`):
 
 | Editor | Command |
 | --- | --- |
