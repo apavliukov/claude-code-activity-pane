@@ -5,6 +5,8 @@ A Claude Code mod that keeps the transcript to the conversation. File edits and 
 - **Files** (top): a diff for every Edit and Write, with a relative path, `+added -removed`, and a timestamp. Files removed with `rm` are listed as `deleted`. Click a path to open the file.
 - **Commands** (bottom): every shell command in full, its status (`…` running, green `$` done, red `$` failed), and the last lines of its output.
 
+![The pane after a task: file diffs and a deleted file on top, shell commands with their output below](docs/screenshot.png)
+
 The newest entries are at the bottom and the pane follows them. Each region scrolls on its own with the mouse wheel.
 
 While the pane is on screen, the transcript no longer shows rows for Edit, Write, Read, Grep, Glob and Bash. A failed Edit/Write/Read/Grep/Glob call stays in the transcript, so errors are not hidden. When the pane is closed or not drawn (the terminal is too narrow), the rows come back.
@@ -28,6 +30,8 @@ claude plugin install activity-pane --marketplace apavliukov/claude-code-activit
 ## Usage
 
 The pane opens by itself when a session starts (see **Open on start** below). `/activity` closes it and brings the tool rows back into the transcript; run it again to reopen the pane.
+
+![The pane at the start of a session](docs/empty.png)
 
 Where it shows is up to Claude Code, not the mod:
 
@@ -55,7 +59,7 @@ Empty (the default) uses the system's default app (`xdg-open` on Linux, `open` o
 
 - Only the last 20 file entries and 30 commands are kept; a diff is cut at 4000 characters, a command at 2000 (with a `[cut: N more chars]` marker).
 - Deleted files are detected from plain `rm` commands (it follows `cd`; globs and variables are skipped) and only if the file is actually gone afterwards.
-- Files changed by other shell commands (`sed -i`, scripts) appear only where Claude Code itself reports the change.
+- Files changed by other shell commands (`sed -i`, scripts) are listed only when the session runs inside a git repository: Claude Code reports such changes from the working tree. Outside git only Edit, Write and `rm` show up.
 
 ## Development
 
