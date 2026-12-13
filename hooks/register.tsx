@@ -327,7 +327,10 @@ const system = (platform: string | undefined, file: string, fallback: string): s
   return [platform === 'macos' ? ['open', file] : ['xdg-open', file]]
 }
 
-const isAbsolute = (file: string) => (file.startsWith('/') && !file.startsWith('//')) || /^[A-Za-z]:\\/.test(file)
+// A path an editor may be handed. On Windows editor launchers are often .cmd shims that cmd.exe parses,
+// so a drive path with none of cmd's special characters; elsewhere a plain absolute path.
+const isEditorSafe = (platform: string | undefined, file: string) =>
+  platform === 'windows' ? isWindowsPath(file) && !/[&|<>^%!()]/.test(file) : file.startsWith('/') && !file.startsWith('//')
 
 const fill = (template: readonly string[], file: string, line: number) =>
   template.map(part => part.replaceAll('{file}', file).replaceAll('{line}', String(line)))
@@ -344,7 +347,7 @@ export const attempts = (
   file: string,
   line: number,
 ): string[][] => {
-  if (!isAbsolute(file)) {
+  if (!isEditorSafe(platform, file)) {
     return []
   }
 

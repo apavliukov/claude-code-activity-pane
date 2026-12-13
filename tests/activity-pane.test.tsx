@@ -55,6 +55,10 @@ test('an editor command is filled in, a bare editor name gets its flags', () => 
   expect(PLAIN('webstorm', 'linux', '/a.ts')).toEqual([['webstorm', '--line', '7', '/a.ts']])
   expect(PLAIN('code', 'linux', '-rf')).toEqual([])
   expect(PLAIN('code', 'windows', '\\\\host\\share\\a.ts')).toEqual([])
+  expect(PLAIN('code', 'windows', 'C:\\repo\\a&calc.ts')).toEqual([])
+  expect(PLAIN('', 'windows', 'C:\\repo\\%PATH%.ts')).toEqual([])
+  expect(PLAIN('code', 'windows', 'C:\\repo\\a.ts')).toEqual([['code', '-g', 'C:\\repo\\a.ts:7']])
+  expect(attempts('', 'open', { termProgram: 'vscode' }, 'windows', 'C:\\a(1)&b.ts', 1)).toEqual([])
 })
 
 test('the editor whose terminal this is is found from the environment', () => {
